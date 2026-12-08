@@ -75,7 +75,7 @@ async function dispatch() {
     if(!process.env.OPENWORKER_MODEL||!process.env.OPENAI_API_KEY) throw new Error('Set OPENWORKER_MODEL and OPENAI_API_KEY before dispatch');
     await audit('dispatch_started',{id:task.id,endpoint});
     const exit=await new Promise((ok,fail)=>{
-      const child=spawn(process.execPath,[fileURLToPath(new URL('./worker.mjs',import.meta.url)),'run',task.id],{stdio:'inherit',shell:false,env:{...process.env,OPENWORKER_OS_HOME:root}});
+      const child=spawn(process.execPath,[fileURLToPath(new URL('./worker.mjs',import.meta.url)),'run',task.id,...(cloudApproved?['--allow-cloud']:[])],{stdio:'inherit',shell:false,env:{...process.env,OPENWORKER_OS_HOME:root}});
       child.once('error',fail);
       child.once('close',(code,signal)=>ok({code,signal}));
     });

@@ -1,0 +1,79 @@
+#!/usr/bin/env node
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, readFile, realpath, writeFile, rename, stat } from 'node:fs/promises';
+import { resolve, join } from 'node:path';
+import { homedir } from 'node:os';
+import { validateAction, scopedInput, digest, executeAction } from './computer-adapters.mjs';
+import { parseJSON } from './kernel.mjs';
+
+const root=resolve(process.env.OPENWORKER_OS_HOME||join(homedir(),'.openworker-os'));
+const directory=join(root,'computer');
+const [command='help',...args]=process.argv.slice(2);
+const out=x=>console.log(JSON.stringify(x,null,2));
+function validId(id){if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(id||''))throw Error('Invalid ID');return id;}
+const hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
+const load=async p=>JSON.parse(await readFile(p,'utf8'));
+async function save(p,data){
+  const tmp=p+'.'+randomUUID()+'.tmp';
+  await writeFile(tmp,JSON.stringify(data,null,2)+'\n',{flag:'wx',mode:0o600});await rename(tmp,p);
+}
+async function task(id){
+  const t=await load(join(root,'tasks',validId(id)+'.json'));
+  if(t.id!==id||typeof t.goal!=='string')throw Error('Invalid task');
+  return t;
+}
+async function propose(t,workspace,action){
+  validateAction(action);
+  workspace=await realpath(workspace);
+  if(!(await stat(workspace)).isDirectory())throw Error('Workspace must be a directory');
+  const inputHash=action.kind==='blender.frame'?await digest(await scopedInput(workspace,action.input)):null;
+  const id=randomUUID(),dir=join(directory,id);
+  await mkdir(dir,{recursive:true,mode:0o700});
+  const proposal={id,taskId:t.id,workspace,action,inputHash,createdAt:new Date().toISOString()};
+  const approvalDigest=hash(proposal);
+  await save(join(dir,'proposal.json'),proposal);
+  out({proposal,approvalDigest,command:'node computer.mjs run '+id+' '+approvalDigest,warning:'Inspect exact action before approval. A run is never automatically retried.'});
+}
+async function plan(t,workspace,allowCloud){
+  const endpoint=new URL(process.env.OPENWORKER_MODEL_URL||'https://api.openai.com/v1');
+  const external=!['localhost','127.0.0.1','[::1]'].includes(endpoint.hostname);
+  if(endpoint.username||endpoint.password||endpoint.search||endpoint.hash||(endpoint.protocol!=='https:'&&(external||endpoint.protocol!=='http:')))throw Error('Invalid model endpoint');
+  if(external&&!(t.cloudOk===true&&allowCloud))throw Error('Explicit task and run cloud consent required');
+  if(!process.env.OPENWORKER_MODEL||!process.env.OPENAI_API_KEY)throw Error('Set model and key');
+  const {Harness}=await import('@openworkerai/harness-sdk');
+  const h=await Harness.start({stateDir:join(root,'computer-planner'),sandbox:'off'});
+  try{
+    await h.setModelProvider({name:'OpenAI',api:'responses',baseUrl:endpoint.href,credentials:{apiKeyEnv:'OPENAI_API_KEY',storage:'memory'}});
+    const agent=h.createAgent({name:'owos-computer-planner-v1',instructions:'Generate exactly one JSON action from the user goal. No tools. Never execute. Do not invent missing paths, URLs, project or preset names. If missing information return {"kind":"unsupported"}. Supported schemas: {"kind":"terminal.probe","program":"node|python|blender|ffmpeg|ffprobe"}, {"kind":"browser.capture","url":"https://...","steps":[{"op":"click","selector":"..."} or {"op":"fill","selector":"...","value":"..."}]}, {"kind":"blender.frame","input":"relative.blend","frame":1}, {"kind":"resolve.inspect"}, {"kind":"resolve.render","project":"...","timeline":"...","preset":"..."}. No secrets or authentication flows.',defaultModel:{provider:'OpenAI',name:process.env.OPENWORKER_MODEL},tools:[],planning:false,memory:false,scheduling:false});
+    const session=await agent.newSession(),result=await session.run(t.goal);
+    if(result.status!=='completed')throw Error('Planner did not complete');
+    await propose(t,workspace,parseJSON(result.finalOutput));
+  }finally{await h.shutdown();}
+}
+async function run(id,approvalDigest){
+  const dir=join(directory,validId(id)),p=await load(join(dir,'proposal.json'));
+  if(p.id!==id||hash(p)!==approvalDigest)throw Error('Approval digest does not match exact proposal');
+  validateAction(p.action);
+  // A one-time claim is retained even after failure. No automatic replay.
+  await writeFile(join(dir,'approved.claim'),JSON.stringify({approvalDigest,approvedAt:new Date().toISOString()}),{flag:'wx',mode:0o600});
+  const status={id,taskId:p.taskId,kind:p.action.kind,state:'running',startedAt:new Date().toISOString(),approvalDigest};
+  const evidence=join(dir,'evidence.json');
+  await save(evidence,status);
+  try{
+    const output=join(dir,'artifacts');await mkdir(output,{mode:0o700});
+    status.result=await executeAction(p.action,{workspace:p.workspace,output,inputHash:p.inputHash});
+    status.state='executed';
+  }catch(e){status.state='needs_review';status.error=String(e.message??e);process.exitCode=1;}
+  status.finishedAt=new Date().toISOString();
+  await save(evidence,status);out(status);
+}
+try{
+  switch(command){
+    case 'propose': if(args.length!==3)throw Error('propose <task-id> <workspace> <action.json>');await propose(await task(args[0]),args[1],await load(args[2]));break;
+    case 'plan': if(args.length<2||args.length>3||(args.length===3&&args[2]!=='--allow-cloud'))throw Error('plan <task-id> <workspace> [--allow-cloud]');await plan(await task(args[0]),args[1],args[2]==='--allow-cloud');break;
+    case 'run': if(args.length!==2)throw Error('run <proposal-id> <approval-digest>');await run(args[0],args[1]);break;
+    case 'show': out(await load(join(directory,validId(args[0]),'proposal.json')));break;
+    case 'evidence': out(await load(join(directory,validId(args[0]),'evidence.json')));break;
+    default: console.log('plan <task-id> <workspace> [--allow-cloud] | propose <task-id> <workspace> <action.json> | show <id> | run <id> <approval-digest> | evidence <id>');
+  }
+}catch(e){console.error(e.message);process.exitCode=1;}

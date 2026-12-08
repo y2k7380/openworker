@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { homedir } from 'node:os';
+import { executeGoal, instructions, memoryContext } from './kernel.mjs';
 
 const root = resolve(process.env.OPENWORKER_OS_HOME || join(homedir(), '.openworker-os'));
 const tasks = join(root, 'tasks');
@@ -28,6 +29,10 @@ async function run(id) {
   try {
     const task = await load(id);
     if (task.status !== 'queued') throw new Error('Only queued tasks may be started');
+    const endpoint = new URL(process.env.OPENWORKER_MODEL_URL || 'https://api.openai.com/v1');
+    const external = !['localhost','127.0.0.1','[::1]'].includes(endpoint.hostname);
+    if (endpoint.username || endpoint.password || endpoint.search || endpoint.hash || (endpoint.protocol !== 'https:' && (external || endpoint.protocol !== 'http:'))) throw Error('Invalid model endpoint');
+    if (external && !(task.cloudOk === true && args.includes('--allow-cloud'))) throw Error('Cloud task requires submission and run approval');
     const model = process.env.OPENWORKER_MODEL;
     if (!model || !process.env.OPENAI_API_KEY) throw new Error('Set OPENWORKER_MODEL and OPENAI_API_KEY');
     const { Harness } = await import('@openworkerai/harness-sdk');
@@ -42,17 +47,30 @@ async function run(id) {
         baseUrl: process.env.OPENWORKER_MODEL_URL || 'https://api.openai.com/v1',
         credentials: { apiKeyEnv: 'OPENAI_API_KEY', storage: 'memory' },
       });
-      const agent = harness.createAgent({
-        name: 'openworker-os-coordinator-v1',
-        instructions: 'You are the OpenWorker OS coordinator. Produce a clear actionable result from the requested goal. Distinguish plans from completed actions. You have no external action tools; never claim to have executed them.',
-        defaultModel: { provider: 'OpenAI', name: model },
-        tools: [], planning: false, memory: false, scheduling: false,
-      });
-      const session = await agent.newSession();
-      const result = await session.run(task.goal);
-      task.status = result.status === 'completed' ? 'completed' : 'needs_review';
-      task.output = result.finalOutput ?? null;
-      task.runtimeStatus = result.status;
+      const agents = new Map();
+      const call = async (role,prompt) => {
+        if (!agents.has(role)) agents.set(role,harness.createAgent({
+          name: 'openworker-os-'+role+'-v2',
+          instructions: instructions[role],
+          defaultModel: { provider: 'OpenAI', name: model },
+          tools: [], planning: false, memory: false, scheduling: false,
+        }));
+        const session = await agents.get(role).newSession();
+        const result = await session.run(prompt);
+        if (result.status !== 'completed') throw Error('Stage '+role+' ended: '+result.status);
+        return result.finalOutput;
+      };
+      const memory = await memoryContext(root,task.goal,external);
+      const result = await executeGoal({goal:task.goal,memory,call,checkpoint:async event=>{
+        task.checkpoints ??= [];
+        task.checkpoints.push({...event,at:new Date().toISOString()});
+        await save(task);
+      }});
+      task.status = result.status;
+      task.output = result.output;
+      task.plan = result.plan;
+      task.results = result.results;
+      task.finalVerdict = result.finalVerdict ?? null;
     } catch (error) {
       task.status = 'needs_review';
       task.error = String(error.message ?? error);
@@ -70,9 +88,11 @@ async function run(id) {
 try {
   switch (command) {
     case 'submit': {
+      const cloudOk = args[0] === '--cloud-ok';
+      if (cloudOk) args.shift();
       const goal = args.join(' ').trim();
       if (!goal) throw new Error('Provide a goal');
-      const task = { id: randomUUID(), goal, status: 'queued', createdAt: new Date().toISOString() };
+      const task = { id: randomUUID(), goal, cloudOk, status: 'queued', createdAt: new Date().toISOString() };
       await save(task);
       console.log(task.id);
       break;
@@ -84,7 +104,7 @@ try {
     }
     case 'status': console.log(JSON.stringify(await load(args[0]), null, 2)); break;
     case 'run': await run(args[0]); break;
-    case 'help': console.log('OpenWorker OS v0.1 prototype\nsubmit <goal> | list | status <id> | run <id>'); break;
+    case 'help': console.log('OpenWorker OS v0.1 prototype\nsubmit [--cloud-ok] <goal> | list | status <id> | run <id> [--allow-cloud]'); break;
     default: throw new Error('Unknown command: ' + command);
   }
 } catch (error) {

@@ -4,7 +4,8 @@ import { mkdir, readFile, realpath, writeFile, rename, stat } from 'node:fs/prom
 import { resolve, join } from 'node:path';
 import { homedir } from 'node:os';
 import { validateAction, scopedInput, digest, executeAction } from './computer-adapters.mjs';
-import { parseJSON } from './kernel.mjs';
+import { parseJSON, writeRecord, readRecords } from './kernel.mjs';
+import { AUTO_KINDS, decideApproval } from './approval.mjs';
 
 const root=resolve(process.env.OPENWORKER_OS_HOME||join(homedir(),'.openworker-os'));
 const directory=join(root,'computer');
@@ -22,7 +23,7 @@ async function task(id){
   if(t.id!==id||typeof t.goal!=='string')throw Error('Invalid task');
   return t;
 }
-async function propose(t,workspace,action){
+async function propose(t,workspace,action,auto=false){
   validateAction(action);
   workspace=await realpath(workspace);
   if(!(await stat(workspace)).isDirectory())throw Error('Workspace must be a directory');
@@ -32,9 +33,10 @@ async function propose(t,workspace,action){
   const proposal={id,taskId:t.id,workspace,action,inputHash,createdAt:new Date().toISOString()};
   const approvalDigest=hash(proposal);
   await save(join(dir,'proposal.json'),proposal);
+  if(auto){await run(id,approvalDigest,true);return;}
   out({proposal,approvalDigest,command:'node computer.mjs run '+id+' '+approvalDigest,warning:'Inspect exact action before approval. A run is never automatically retried.'});
 }
-async function plan(t,workspace,allowCloud){
+async function plan(t,workspace,allowCloud,auto=false){
   const endpoint=new URL(process.env.OPENWORKER_MODEL_URL||'https://api.openai.com/v1');
   const external=!['localhost','127.0.0.1','[::1]'].includes(endpoint.hostname);
   if(endpoint.username||endpoint.password||endpoint.search||endpoint.hash||(endpoint.protocol!=='https:'&&(external||endpoint.protocol!=='http:')))throw Error('Invalid model endpoint');
@@ -47,16 +49,26 @@ async function plan(t,workspace,allowCloud){
     const agent=h.createAgent({name:'owos-computer-planner-v1',instructions:'Generate exactly one JSON action from the user goal. No tools. Never execute. Do not invent missing paths, URLs, project or preset names. If missing information return {"kind":"unsupported"}. Supported schemas: {"kind":"terminal.probe","program":"node|python|blender|ffmpeg|ffprobe"}, {"kind":"browser.capture","url":"https://...","steps":[{"op":"click","selector":"..."} or {"op":"fill","selector":"...","value":"..."}]}, {"kind":"blender.frame","input":"relative.blend","frame":1}, {"kind":"resolve.inspect"}, {"kind":"resolve.render","project":"...","timeline":"...","preset":"..."}. No secrets or authentication flows.',defaultModel:{provider:'OpenAI',name:process.env.OPENWORKER_MODEL},tools:[],planning:false,memory:false,scheduling:false});
     const session=await agent.newSession(),result=await session.run(t.goal);
     if(result.status!=='completed')throw Error('Planner did not complete');
-    await propose(t,workspace,parseJSON(result.finalOutput));
+    await propose(t,workspace,parseJSON(result.finalOutput),auto);
   }finally{await h.shutdown();}
 }
-async function run(id,approvalDigest){
+async function run(id,approvalDigest,auto=false){
   const dir=join(directory,validId(id)),p=await load(join(dir,'proposal.json'));
   if(p.id!==id||hash(p)!==approvalDigest)throw Error('Approval digest does not match exact proposal');
   validateAction(p.action);
+  let approval={decision:'manual',reason:'Exact proposal approved by local operator'};
+  if(auto){
+    const grants=await readRecords(root,'approval-grants');
+    const revoked=(await readRecords(root,'approval-revocations')).map(r=>r.grantId);
+    approval=decideApproval(p,grants,revoked);
+    if(approval.decision!=='auto'){
+      out({state:'awaiting_approval',proposal:p,approvalDigest,approval,command:'node computer.mjs run '+id+' '+approvalDigest});
+      return;
+    }
+  }
   // A one-time claim is retained even after failure. No automatic replay.
-  await writeFile(join(dir,'approved.claim'),JSON.stringify({approvalDigest,approvedAt:new Date().toISOString()}),{flag:'wx',mode:0o600});
-  const status={id,taskId:p.taskId,kind:p.action.kind,state:'running',startedAt:new Date().toISOString(),approvalDigest};
+  await writeFile(join(dir,'approved.claim'),JSON.stringify({approval,approvalDigest,approvedAt:new Date().toISOString()}),{flag:'wx',mode:0o600});
+  const status={id,taskId:p.taskId,kind:p.action.kind,state:'running',startedAt:new Date().toISOString(),approvalDigest,approval};
   const evidence=join(dir,'evidence.json');
   await save(evidence,status);
   try{
@@ -70,10 +82,30 @@ async function run(id,approvalDigest){
 try{
   switch(command){
     case 'propose': if(args.length!==3)throw Error('propose <task-id> <workspace> <action.json>');await propose(await task(args[0]),args[1],await load(args[2]));break;
-    case 'plan': if(args.length<2||args.length>3||(args.length===3&&args[2]!=='--allow-cloud'))throw Error('plan <task-id> <workspace> [--allow-cloud]');await plan(await task(args[0]),args[1],args[2]==='--allow-cloud');break;
+    case 'plan':
+    case 'plan-auto': if(args.length<2||args.length>3||(args.length===3&&args[2]!=='--allow-cloud'))throw Error('plan[-auto] <task-id> <workspace> [--allow-cloud]');await plan(await task(args[0]),args[1],args[2]==='--allow-cloud',command==='plan-auto');break;
+    case 'grant': {
+      const [kind,workspace,minutesArg]=args,minutes=Number(minutesArg);
+      if(args.length!==3||!AUTO_KINDS.includes(kind)||!Number.isInteger(minutes)||minutes<1||minutes>120)throw Error('grant <terminal.probe|blender.frame|resolve.inspect> <trusted-workspace> <1–120 minutes>');
+      const dir=await realpath(workspace);
+      if(!(await stat(dir)).isDirectory())throw Error('Expected trusted directory');
+      const expiresAt=new Date(Date.now()+minutes*60000).toISOString();
+      out({id:await writeRecord(root,'approval-grants',{kind,workspace:dir,expiresAt}),kind,workspace:dir,expiresAt});break;
+    }
+    case 'grants': out({grants:await readRecords(root,'approval-grants'),revocations:await readRecords(root,'approval-revocations')});break;
+    case 'revoke': {
+      const grantId=validId(args[0]);
+      if(!(await readRecords(root,'approval-grants')).some(g=>g.id===grantId))throw Error('Unknown grant');
+      out({revocation:await writeRecord(root,'approval-revocations',{grantId}),grantId});break;
+    }
+    case 'auto': {
+      if(args.length!==1)throw Error('auto <proposal-id>');
+      const id=validId(args[0]),p=await load(join(directory,id,'proposal.json'));
+      await run(id,hash(p),true);break;
+    }
     case 'run': if(args.length!==2)throw Error('run <proposal-id> <approval-digest>');await run(args[0],args[1]);break;
     case 'show': out(await load(join(directory,validId(args[0]),'proposal.json')));break;
     case 'evidence': out(await load(join(directory,validId(args[0]),'evidence.json')));break;
-    default: console.log('plan <task-id> <workspace> [--allow-cloud] | propose <task-id> <workspace> <action.json> | show <id> | run <id> <approval-digest> | evidence <id>');
+    default: console.log('plan[-auto] <task-id> <workspace> [--allow-cloud] | grant <kind> <workspace> <minutes> | grants | revoke <id> | auto <proposal-id> | propose <task-id> <workspace> <action.json> | show <id> | run <id> <approval-digest> | evidence <id>');
   }
 }catch(e){console.error(e.message);process.exitCode=1;}

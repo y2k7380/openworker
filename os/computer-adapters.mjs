@@ -65,7 +65,7 @@ export async function runProcess(program,args,cwd,timeout=30000){
     child.stdout.on('data',x=>collect('stdout',x));child.stderr.on('data',x=>collect('stderr',x));
     const timer=setTimeout(()=>{timedOut=true;child.kill('SIGKILL');},timeout);
     child.once('error',e=>{clearTimeout(timer);reject(e);});
-    child.once('close',(code,signal)=>{clearTimeout(timer);if(timedOut||overflow||code!==0)reject(Error(JSON.stringify({code,signal,timedOut,overflow,stderr:stderr.slice(-3000)})));else ok({code,stdout:stdout.slice(-10000),stderr:stderr.slice(-3000)});});
+    child.once('close',(code,signal)=>{clearTimeout(timer);if(timedOut||overflow||code!==0)reject(Error(JSON.stringify({code,signal,timedOut,overflow,stdout:stdout.slice(-3000),stderr:stderr.slice(-3000)})));else ok({code,stdout:stdout.slice(-10000),stderr:stderr.slice(-3000)});});
   });
 }
 async function artifact(file){
@@ -80,7 +80,7 @@ export async function executeAction(action,{workspace,output,inputHash}){
       return {process:await runProcess(executable(action.program),[action.program==='ffmpeg'||action.program==='ffprobe'?'-version':'--version'],output),artifacts:[]};
     case 'browser.capture':{
       const {chromium}=await import('playwright');
-      const browser=await chromium.launch({headless:true,chromiumSandbox:true});
+      const browser=await chromium.launch({headless:true,chromiumSandbox:true,env:childEnv()});
       try{
         const origin=new URL(action.url).origin;
         const context=await browser.newContext({serviceWorkers:'block',acceptDownloads:false,viewport:{width:1280,height:900}});

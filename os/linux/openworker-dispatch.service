@@ -1,0 +1,15 @@
+[Unit]
+Description=OpenWorker OS guarded one-task dispatch
+After=network.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/.local/share/openworker/os
+EnvironmentFile=%h/.config/openworker-os/runtime.env
+ExecStart=/usr/bin/env node %h/.local/share/openworker/os/scheduler.mjs dispatch
+NoNewPrivileges=true
+UMask=0077
+TimeoutStartSec=30min
+
+# Intentionally no --allow-cloud. Only configured loopback endpoints are eligible.
+# This service is a user service template, not a sandbox or a bootable OS.

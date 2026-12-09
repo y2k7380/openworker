@@ -69,11 +69,12 @@ node os/knowledge.mjs conflicts
 node os/knowledge.mjs context <task-id>
 node os/knowledge.mjs search <term>
 node os/knowledge.mjs history <session-uuid>
+node os/knowledge.mjs project <project-id>
 node os/knowledge.mjs verify <export.jsonl> <line> <sha256>
 node os/knowledge.mjs infer <version> <installed-local-model> <loopback-ollama-url>
 ```
 
-같은 로그를 다시 수집하면 같은 버전을 사용한다. `OPENWORKER_WIKI_MODEL`과 선택적인 `OPENWORKER_WIKI_URL`을 설정하면 수집 후 모델 분류도 수행한다. 실제 로컬 Ollama 0.35.1과 `qwen2.5-coder:7b`가 합성 로그 3행을 `unfinished`로 분류했고 원래 3행의 해시를 별도로 검증했다. 모델은 사실 번호와 허용된 범주만 반환할 수 있다. 원시 지시·명령 인수·표준 출력은 저장하지 않는다. 테스트에서는 합성 이메일·비밀 표식이 이벤트와 SQLite 파일에 남지 않았음을 검사했다. 변경 요청과 실제 커밋 증거를 구분한다.
+같은 로그를 다시 수집하면 같은 버전을 사용한다. `OPENWORKER_WIKI_MODEL`과 선택적인 `OPENWORKER_WIKI_URL`을 설정하면 수집 후 모델이 근거가 있는 항목을 문장으로 작성한다. `project`는 여러 세션의 사실, Git 문서와 주제별 모델 추론을 출처가 표시된 Markdown으로 출력한다. 실제 로컬 Ollama 0.35.1과 `qwen2.5-coder:7b`가 합성 세션에 대해 세 문장을 작성했다. 테스트 실패는 2행, 중단 상태는 3행과 연결되었고 각 원본 해시를 다시 검증했다. 잘못된 출처 번호와 민감정보 패턴을 포함하는 모델 출력은 저장하기 전에 거부한다. 원시 지시·명령 인수·표준 출력은 저장하지 않는다. 테스트에서는 합성 이메일·비밀 표식이 이벤트와 SQLite 파일에 남지 않았음을 검사했다. 변경 요청과 실제 커밋 증거를 구분한다.
 
 ### 노드 배포와 운영
 
@@ -103,5 +104,5 @@ node os/scheduler.mjs distribute <inventory.json> <task-id> <text-file> --approv
 1. 실제 다중 장비 LAN/WAN, 클라우드 공급자의 청구·장애, 키 교체, 여러 GPU 제조사의 실행 배치 시험이 남았다. 현재 분산 증거는 한 장비의 별도 프로세스, 실제 TLS 소켓·인증서, 영속 SQLite 영수증이다.
 2. Resolve Studio 렌더는 지정된 신뢰 프로젝트·타임라인·프리셋에서 실제 산출물 해시를 확인해야 한다. 로컬 Resolve 스크립팅 라이브러리는 확인했으나 활성 세션 연결 결과가 false여서 렌더는 미검증이다.
 3. 기본 상태 저장소는 로컬 단일 소유자를 신뢰한다. Windows에서는 소유자 전용 ACL이 필요하다. 별도 사용자 격리, 암호화, 호스트가 적대적인 경우의 파일 교체 방어, 네트워크 파일시스템·전원 차단 내구성은 별도 검증 대상이다. 참조 검사는 지정한 범위의 텍스트와 파일명에 한정되며, 다른 앱의 열린 핸들과 외부 프로젝트 참조는 생산자가 확인해야 한다.
-4. 코딩 에이전트 로그는 지정한 JSONL 형식을 지원한다. 자유문 전체의 의미 복원, 임의 버전의 로그, 가격이 없는 공급자의 청구액은 보장하지 않는다. Wiki는 증거 기반 사실과 제한된 추론 분류를 제공한다. 소프트웨어 설계 결정을 장문으로 자동 서술하는 기능은 남아 있다.
+4. 코딩 에이전트 로그는 지정한 JSONL 형식을 지원한다. 자유문 전체의 의미 복원, 임의 버전의 로그, 가격이 없는 공급자의 청구액은 보장하지 않는다. 모델 문장의 출처 번호와 해시를 검사하지만 문장이 근거를 올바르게 해석했는지는 사람이 판단해야 한다.
 5. 모바일 크기의 화면을 위한 반응형 레이아웃을 제공한다. 장치 간 원격 승인에는 별도의 사용자 인증·기기 폐기·권한 범위 설계가 필요하다. Office는 루프백에서만 서비스한다.

@@ -46,7 +46,10 @@ async function details(id){
         list.append(element('li',fields.join(' · ')+' (log line '+fact.source.line+', '+fact.source.sha256.slice(0,10)+')'));
       }
       pane.append(list);
-      for(const item of page.inferences)pane.append(element('p','Model inference: '+item.label+' · cited log line '+item.source.line));
+      for(const item of page.inferences){
+        const refs=(item.sources??[item.source]).map(s=>s.session?'log line '+s.line:s.path+' @ '+s.commit.slice(0,10));
+        pane.append(element('p','Model inference · '+(item.summary??item.label)+' ('+refs.join(', ')+')'));
+      }
       for(const doc of page.documents??[])pane.append(element('p',doc.topic+' · '+doc.source.path+' line '+doc.source.line));
     }
   }

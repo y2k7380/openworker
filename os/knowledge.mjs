@@ -141,6 +141,38 @@ export async function verifySource(file,source) {
   const line=(await readFile(file,'utf8')).split(/\r?\n/)[source.line-1];
   return typeof line==='string' && hash(line)===source.sha256;
 }
+const topics=['architecture','decision','incident','resolution','unfinished','change'];
+function checkedSummary(value){
+  if(typeof value!=='string'||!value.trim()||value.length>420)throw Error('Invalid inference summary');
+  // The model receives projected facts only. Reject credential-like or personal
+  // material in its output before it can enter the persistent version history.
+  if(/[\x00-\x1f]|[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:https?:\/\/|[A-Z]:\\|\/Users\/|\/home\/)|(?:bearer\s+|BEGIN.*PRIVATE KEY|(?:api.?key|password|token)\s*[:=])|(?:sk-|gh[pousr]_|AKIA)[A-Za-z0-9_-]{8,}|[a-z0-9+/_=-]{40,}|(?:\+?\d[ -]?){10,}/i.test(value))throw Error('Sensitive or unsupported inference text');
+  return value.trim();
+}
+function citation(s){
+  return s.session?'session '+s.session+' line '+s.line+' sha256 '+s.sha256:'git '+s.commit+' '+s.path+(s.line?' line '+s.line:'');
+}
+export async function projectWiki(root,project){
+  const pages=(await wiki(root,project)).filter(p=>p.project===project);
+  if(!pages.length)throw Error('Unknown project');
+  const lines=['# Project '+project,'','## Observed facts',''];
+  for(const p of pages){
+    for(const f of p.facts){
+      const detail=[f.intent,f.command,f.subcommand,...(f.files??[]),f.commit,
+        f.exitCode!==undefined?'exit '+f.exitCode:'',f.tests?f.tests.count+' '+f.tests.outcome:''].filter(Boolean).join(' ');
+      lines.push('- '+f.kind.replaceAll('_',' ')+' '+detail+' — '+citation(f.source));
+    }
+    for(const doc of p.documents??[])lines.push('- '+doc.topic+' heading — '+citation(doc.source));
+  }
+  lines.push('','## Model inferences');
+  for(const topic of topics){
+    const items=pages.flatMap(p=>p.inferences).filter(i=>i.label===topic);
+    if(!items.length)continue;
+    lines.push('','### '+topic,'');
+    for(const i of items)lines.push('- '+(i.summary??i.label)+' — '+(i.sources??[i.source]).map(citation).join(', '));
+  }
+  return lines.join('\n');
+}
 // Only labeled inferences linked to existing facts can enter the Wiki.
 export async function infer(root,version,model,endpoint='http://127.0.0.1:11434') {
   const url=new URL(endpoint);
@@ -149,13 +181,20 @@ export async function infer(root,version,model,endpoint='http://127.0.0.1:11434'
   try {
     const row=db.prepare('SELECT * FROM versions WHERE version=?').get(Number(version));
     if(!row) throw Error('Unknown wiki version');
-    const page=JSON.parse(row.page), labels=['architecture','decision','incident','resolution','unfinished','change'];
-    const format={type:'object',required:['items'],properties:{items:{type:'array',maxItems:page.facts.length,items:{type:'object',required:['label','fact'],properties:{label:{enum:labels},fact:{type:'integer',minimum:0,maximum:Math.max(0,page.facts.length-1)}}}}}};
-    const response=await fetch(new URL('/api/generate',url),{method:'POST',redirect:'error',signal:AbortSignal.timeout(120000),headers:{'Content-Type':'application/json'},body:JSON.stringify({model,stream:false,format,options:{temperature:0},prompt:'Label evidenced project topics. Return a JSON items array of labels and zero-based fact indices. Omit unsupported conclusions. Facts: '+JSON.stringify(page.facts)})});
+    const page=JSON.parse(row.page);
+    const evidence=[...page.facts,...(page.documents??[]).map(d=>({kind:'document_heading',topic:d.topic,source:d.source})),...page.treeSources.map(s=>({kind:'tracked_file',file:s.path,source:s}))];
+    const index={type:'integer',minimum:0,maximum:Math.max(0,evidence.length-1)};
+    const format={type:'object',required:['items'],properties:{items:{type:'array',maxItems:Math.min(12,evidence.length),items:{type:'object',required:['label','summary','facts'],properties:{label:{enum:topics},summary:{type:'string',maxLength:420},facts:{type:'array',minItems:1,maxItems:4,items:index}}}}}};
+    const facts=evidence.map(({source,...f},i)=>({index:i,...f,...(source.path?{path:source.path}:{})}));
+    const response=await fetch(new URL('/api/generate',url),{method:'POST',redirect:'error',signal:AbortSignal.timeout(120000),headers:{'Content-Type':'application/json'},body:JSON.stringify({model,stream:false,format,options:{temperature:0},prompt:'Write short project Wiki entries. Use one sentence per summary. Cite the zero-based indices of the evidence supporting each entry in facts. Distinguish requested edits from verified commits. Omit unsupported conclusions. Use no personal data, identifiers or secrets. Evidence: '+JSON.stringify(facts)})});
     if(!response.ok) throw Error('Inference endpoint failed');
     const {items}=JSON.parse((await response.json()).response);
-    if(!Array.isArray(items)||items.length>page.facts.length || items.some(x=>!labels.includes(x?.label)||!Number.isInteger(x.fact)||!page.facts[x.fact])) throw Error('Invalid inference citations');
-    page.inferences=items.map(({label,fact})=>({label,source:page.facts[fact].source}));
+    if(!Array.isArray(items)||items.length>Math.min(12,evidence.length))throw Error('Invalid inference list');
+    page.inferences=items.map(item=>{
+      if(!topics.includes(item?.label)||!Array.isArray(item.facts)||!item.facts.length||item.facts.length>4||item.facts.some(i=>!Number.isInteger(i)||!evidence[i]))throw Error('Invalid inference citations');
+      const sources=[...new Set(item.facts)].map(i=>evidence[i].source);
+      return {label:item.label,summary:checkedSummary(item.summary),source:sources[0],sources};
+    });
     const digest=hash(JSON.stringify(page));
     db.exec('BEGIN IMMEDIATE');
     try {
@@ -189,6 +228,7 @@ if(process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url) {
       }else result=await update();
     }
     else if(cmd==='search'||cmd==='history') result=await wiki(root,a.join(' '),cmd==='history');
+    else if(cmd==='project')console.log(await projectWiki(root,a[0]));
     else if(cmd==='conflicts') result=await conflicts(root);
     else if(cmd==='context'){
       const pages=(await wiki(root,uuid(a[0]))).filter(p=>p.taskId===a[0]);
@@ -196,7 +236,7 @@ if(process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url) {
     }
     else if(cmd==='infer') result=await infer(root,...a);
     else if(cmd==='verify') result=await verifySource(a[0],{line:Number(a[1]),sha256:a[2]});
-    else result='ingest|watch <task> <repository> codex|claude <session-uuid> <export.jsonl> | search|history [term] | conflicts | infer <version> <local-model> [endpoint] | verify <export> <line> <sha256>';
-    console.log(JSON.stringify(result));
+    else result='ingest|watch <task> <repository> codex|claude <session-uuid> <export.jsonl> | search|history [term] | project <project-id> | context <task> | conflicts | infer <version> <local-model> [endpoint] | verify <export> <line> <sha256>';
+    if(result!==undefined)console.log(JSON.stringify(result));
   } catch(e){console.error(e.message); process.exitCode=1;}
 }

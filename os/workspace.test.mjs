@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { receive, undo } from './downloads.mjs';
-import { ingest, wiki, verifySource, conflicts, infer } from './knowledge.mjs';
+import { ingest, wiki, verifySource, conflicts, infer, projectWiki } from './knowledge.mjs';
 import { readEvents } from './events.mjs';
 import { loadJSON, saveJSON } from './records.mjs';
 
@@ -71,10 +71,18 @@ test('two agent exports produce cited versions, detect conflicts and withhold ra
   await appendFile(claude,JSON.stringify({type:'result',is_error:false})+'\n');
   await ingest(root,b);
   assert.deepEqual(await conflicts(root),[]);
-  const server=createServer((req,res)=>{req.resume();res.end(JSON.stringify({response:JSON.stringify({items:[{fact:0,label:'decision',invented:secret}]})}));});
+  let item={facts:[0,3],label:'decision',summary:'The session recorded an instruction and three passing tests.',invented:secret};
+  const server=createServer((req,res)=>{req.resume();res.end(JSON.stringify({response:JSON.stringify({items:[item]})}));});
   await new Promise(ok=>server.listen(0,'127.0.0.1',ok));
   try {const classifications=await infer(root,receipt.version,'fixture','http://127.0.0.1:'+server.address().port);
     assert.equal(classifications[0].label,'decision');assert.deepEqual(classifications[0].source,page.facts[0].source);
+    const article=await projectWiki(root,receipt.project);
+    assert.ok(article.includes(item.summary));assert.ok(article.includes(page.facts[3].source.sha256));
+    const latest=(await wiki(root,a.session))[0].version;
+    item={...item,summary:secret};
+    await assert.rejects(infer(root,latest,'fixture','http://127.0.0.1:'+server.address().port),/Sensitive/);
+    item={...item,facts:[9999]};
+    await assert.rejects(infer(root,latest,'fixture','http://127.0.0.1:'+server.address().port),/citations/);
   }finally{server.closeAllConnections();await new Promise(ok=>server.close(ok));}
   assert.equal((await wiki(root,'',true)).length,4);
   assert.equal((await wiki(root,secret)).length,0);

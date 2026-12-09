@@ -42,3 +42,5 @@ Resolve scripting library installed; active scripting session: false.
 Hosted execution d50250e3: OS Windows, OS Ubuntu 24.04, upstream-policy all passed (run 48195735126).
 Portable Linux qualification is pinned to the official Blender 4.5.16 archive and its SHA-256.
 Windows fixture with denoising disabled: 2862 bytes; SHA-256 f36801a48441c4eacb6457ade6916f4f59106b57d52e49996bc47908981c55be.
+Hosted execution 292874dc: OS Windows, OS Ubuntu 24.04 with Blender, upstream-policy all passed (run 48196567156).
+Local model Wiki prose: three sentences from a synthetic session; failure cited line 2, interruption cited line 3. Each selected source hash verified.

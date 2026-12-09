@@ -40,3 +40,5 @@ Native Blender 4.5.16 LTS: one frame, PNG 64x48, 4035 bytes; a subsequent change
 PNG SHA-256: 5d516356b8d90a59add8d1c99005db642fd83e30f4bb983d3c86bd69bddb7ac9
 Resolve scripting library installed; active scripting session: false.
 Hosted execution d50250e3: OS Windows, OS Ubuntu 24.04, upstream-policy all passed (run 48195735126).
+Portable Linux qualification is pinned to the official Blender 4.5.16 archive and its SHA-256.
+Windows fixture with denoising disabled: 2862 bytes; SHA-256 f36801a48441c4eacb6457ade6916f4f59106b57d52e49996bc47908981c55be.

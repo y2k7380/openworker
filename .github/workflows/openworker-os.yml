@@ -44,8 +44,10 @@ jobs:
       - name: Verify native Blender frame and changed-input rejection
         if: runner.os == 'Linux'
         env:
-          OWOS_BLENDER: /usr/bin/blender
+          OWOS_BLENDER: ${{ runner.temp }}/blender-4.5.16-linux-x64/blender
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends blender
+          archive="$RUNNER_TEMP/blender-4.5.16-linux-x64.tar.xz"
+          curl --fail --location --silent --show-error --retry 2 --output "$archive" https://download.blender.org/release/Blender4.5/blender-4.5.16-linux-x64.tar.xz
+          echo "23432b064977908beb1ab4b7f32f024e7331105c875c187dce002aff84b10c11  $archive" | sha256sum --check
+          tar -xf "$archive" -C "$RUNNER_TEMP"
           node --test os/qualification/blender.mjs

@@ -77,6 +77,8 @@ node os/knowledge.mjs infer <version> <installed-local-model> <loopback-ollama-u
 
 ### 노드 배포와 운영
 
+노드 가용성의 관측 시간은 인증된 응답을 받은 컨트롤러의 시계로 기록한다. 노드와 컨트롤러의 시스템 시계 차이 때문에 가용 노드를 제외하지 않도록 했다.
+
 노드는 소유자가 발급한 키·인증서·전용 CA와 허용할 컨트롤러 인증서의 SHA-256 지문을 요구한다. 노드 설정의 필수 필드는 `id`(UUID), `cert`, `key`, `ca`, `controllerFingerprint`다. `host`와 `port`로 수신 위치를 지정한다. 기본값은 루프백과 임시 포트다. 컨트롤러의 인벤토리는 아래 형식을 사용한다. 지문은 OpenSSL의 콜론 구분 대문자 SHA-256 값이다. 키는 Git 밖에서 관리한다.
 
 ```json

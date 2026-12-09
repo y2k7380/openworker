@@ -138,7 +138,8 @@ export async function distribute(root,config,taskId,file,approval,allowCloud=fal
   const snapshots=await Promise.all(candidates.map(async n=>{
     try {
       const resource=await request(n,'/resources',credentials);
-      return resource.id===uuid(n.id)?{...resource,config:n}:null;
+      // This is a fresh authenticated response. Measure its age on the controller.
+      return resource.id===uuid(n.id)?{...resource,seenAt:Date.now(),config:n}:null;
     }catch{return null;}
   }));
   const minimum=config.minFreeGpuMiB??0;

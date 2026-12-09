@@ -17,7 +17,7 @@ test('native Blender renders the reviewed input and rejects a changed scene', {t
   const exec=promisify(execFile), env={...process.env,OPENWORKER_OS_HOME:join(root,'state')};
   const setup=[
     'import bpy,sys','s=bpy.context.scene',"s.render.engine='CYCLES'","s.cycles.device='CPU'","s.cycles.samples=1",
-    's.render.resolution_x=64','s.render.resolution_y=48','s.render.resolution_percentage=100',
+    's.cycles.use_denoising=False','s.render.resolution_x=64','s.render.resolution_y=48','s.render.resolution_percentage=100',
     'bpy.ops.wm.save_as_mainfile(filepath=sys.argv[-1])'
   ].join('\n');
   await exec(blender,['--background','--factory-startup','--disable-autoexec','--python-exit-code','1','--python-expr',setup,'--',scene],{env,windowsHide:true});
@@ -26,7 +26,9 @@ test('native Blender renders the reviewed input and rejects a changed scene', {t
   await writeFile(action,JSON.stringify({kind:'blender.frame',input:'scene.blend',frame:1}));
   const propose=async()=>JSON.parse(await cli('computer','propose',task,work,action));
   const approved=await propose(), run=p=>cli('computer','run',p.proposal.id,p.approvalDigest);
-  const {result}=JSON.parse(await run(approved));
+  let evidenceText;
+  try{evidenceText=await run(approved);}catch(e){throw Error('Blender execution failed: '+(JSON.parse(e.stdout||'{}').error??e.message),{cause:e});}
+  const {result}=JSON.parse(evidenceText);
   assert.equal(result.artifacts.length,1);
   const [artifact]=result.artifacts, data=await readFile(artifact.file);
   assert.equal(data.subarray(0,8).toString('hex'),'89504e470d0a1a0a');

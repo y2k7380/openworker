@@ -1,7 +1,7 @@
 'use strict';
 const el=id=>document.getElementById(id);
 function element(tag,text){const e=document.createElement(tag);e.textContent=text;return e;}
-let selected, generation=0, detailGeneration=0;
+let selected, generation=0, detailGeneration=0, displayedDetail;
 const states={'task.queued':'Waiting','task.running':'Working','task.completed':'Completed','task.needs_review':'Needs review','tool.awaiting_approval':'Approval requested','tool.proposed':'Proposed','tool.approved':'Approved','tool.running':'Working','tool.executed':'Completed','tool.needs_review':'Needs review','session.ingested':'Indexed','wiki.updated':'Updated','download.moved':'Moved','download.restored':'Restored','node.observed':'Available'};
 function portrait(key){
   const c=document.createElement('canvas');c.width=c.height=12;c.setAttribute('aria-hidden','true');
@@ -13,8 +13,13 @@ function portrait(key){
 }
 async function details(id){
   const seq=++detailGeneration;
-  const data=await (await fetch('/detail?id='+encodeURIComponent(id))).json();
+  const response=await fetch('/detail?id='+encodeURIComponent(id));
+  if(!response.ok)throw Error('Task details unavailable');
+  const text=await response.text();
   if(seq!==detailGeneration || selected?.id!==id)return;
+  if(displayedDetail?.id===id && displayedDetail.text===text)return;
+  const data=JSON.parse(text);
+  displayedDetail={id,text};
   const pane=el('detail');pane.replaceChildren(element('h3','Instruction'),element('p',data.goal??'No text instruction recorded.'));
   const add=(title,content)=>pane.append(element('h3',title),element('pre',content));
   if(data.output)add('Result',data.output);
@@ -72,7 +77,7 @@ async function refresh(){
   for(const c of cards.values()){
     const b=document.createElement('button');b.type='button';b.setAttribute('aria-pressed',String(selected?.key===c.key));
     b.append(portrait(c.source),element('strong',c.source),element('small',c.id.slice(0,8)),element('span',c.state));b.lastChild.className='state';
-    b.onclick=()=>{selected=c;for(const other of box.children)other.setAttribute('aria-pressed',String(other===b));details(c.id).catch(()=>{el('detail').textContent='Task details unavailable.';});};box.append(b);
+    b.onclick=()=>{selected=c;for(const other of box.children)other.setAttribute('aria-pressed',String(other===b));details(c.id).catch(()=>{displayedDetail=undefined;el('detail').textContent='Task details unavailable.';});};box.append(b);
   }
   const usage=tasks.filter(t=>t.usage), metrics=el('metrics');
   const remoteUsage=nodes.filter(n=>Number.isSafeInteger(n.result.tokens));

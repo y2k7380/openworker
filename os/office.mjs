@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { createServer as createSecureServer } from 'node:https';
-import { randomBytes, createHash } from 'node:crypto';
+import { randomBytes, createHash, constants } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { readFile, realpath, stat, unlink } from 'node:fs/promises';
@@ -122,7 +122,7 @@ export async function startOffice(root,remote) {
       res.end(await readFile(new URL(file,import.meta.url)));
     } catch {if(!res.headersSent)res.writeHead(400);res.end('Unavailable');}
   };
-  const server=remote?createSecureServer({cert:await readFile(remote.cert),key:await readFile(remote.key),ca:await readFile(remote.ca),requestCert:true,rejectUnauthorized:true,minVersion:'TLSv1.3'},handler):createServer(handler);
+  const server=remote?createSecureServer({cert:await readFile(remote.cert),key:await readFile(remote.key),ca:await readFile(remote.ca),requestCert:true,rejectUnauthorized:true,minVersion:'TLSv1.3',secureOptions:constants.SSL_OP_NO_TICKET},handler):createServer(handler);
   await new Promise((ok,fail)=>{server.once('error',fail);server.listen(remote?.port??0,remote?.host??'127.0.0.1',ok);});
   port=server.address().port;
   if(remote?.port===0){const url=new URL(origin);url.port=String(port);origin=url.origin;}

@@ -30,14 +30,16 @@ test('controller routes to two TLS Linux containers and recovers after loss of a
     for(const [name,file] of Object.entries({cert:cred.cert,key:cred.key,ca:cred.ca}))await copyFile(file,join(dir,name));
     await saveJSON(join(dir,'config.json'),{id,cert:'/keys/cert',key:'/keys/key',ca:'/keys/ca',controllerFingerprint:controller.fingerprint,host:'0.0.0.0',port:8443});
     const source=fileURLToPath(new URL('../',import.meta.url));
-    const cid=await docker('run','--detach','--publish','127.0.0.1::8443','--cap-drop','ALL','--security-opt','no-new-privileges','--mount','type=bind,src='+source+',dst=/app,readonly','--mount','type=bind,src='+dir+',dst=/keys,readonly','-e','OPENWORKER_OS_HOME=/state',image,'node','/app/nodes.mjs','serve','/keys/config.json');
+    const state=await privateDir(root,zone+'-state');
+    const owner=process.getuid?String(process.getuid())+':'+process.getgid():'1000:1000';
+    const cid=await docker('run','--detach','--publish','127.0.0.1::8443','--user',owner,'--cap-drop','ALL','--security-opt','no-new-privileges','--mount','type=bind,src='+source+',dst=/app,readonly','--mount','type=bind,src='+dir+',dst=/keys,readonly','--mount','type=bind,src='+state+',dst=/state','-e','OPENWORKER_OS_HOME=/state',image,'node','/app/nodes.mjs','serve','/keys/config.json');
     ids.push(cid);
     const log=spawn('docker',['logs','-f',cid],{stdio:['ignore','pipe','ignore'],windowsHide:true,signal:AbortSignal.timeout(30000)});
     const lines=createInterface({input:log.stdout});
     try{
       let started=false;
       for await(const line of lines){if(JSON.parse(line).port===8443){started=true;break;}}
-      assert.ok(started,'node listening');
+      if(!started)throw Error('Node exited before readiness: '+(await promisify(execFile)('docker',['logs',cid])).stderr);
     }finally{lines.close();log.kill();}
     const mapping=await docker('port',cid,'8443/tcp');
     assert.match(mapping,/^127\.0\.0\.1:\d+$/);

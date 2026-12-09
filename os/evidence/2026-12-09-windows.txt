@@ -54,3 +54,6 @@ Mobile browser: 390x844 Edge with client certificate; view-only, task-scoped app
 Cluster: replaced server certificate accepted only after explicit pin transition; deleted node receipt did not cause a second model invocation
 Storage: new Windows owner-only DACL verified; reinitialization rejected
 Resolve Studio: -nogui launch attempted, installed scripting module returned no active session; native export unverified.
+Linux container qualification also passed with explicitly mapped host UID/GID and separated private state directories.
+Pinned Chromium mobile and desktop browser flows: 2 passed. Mobile authorization checks the actual approval POST response.
+Policy, sandbox, MCP and Resolve orchestration: 118 Python tests (112 original, 1 MCP, 5 Resolve contract cases).

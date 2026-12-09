@@ -54,7 +54,8 @@ test('TLS device access is scoped to one task and revocation applies to the next
   assert.equal((await request('/approve',p,{headers:{origin:'https://other.invalid','content-type':'application/json'}})).status,403);
   await page.reload();
   await page.getByRole('button',{name:/computer.*Approval requested/i}).click();
-  await page.getByRole('button',{name:'Approve and run terminal.probe'}).click();
+  const [approved]=await Promise.all([page.waitForResponse(response=>response.url()===origin+'/approve'),page.getByRole('button',{name:'Approve and run terminal.probe'}).click()]);
+  if(approved.status()!==204)assert.fail('Approval HTTP '+approved.status()+': '+await approved.text());
   await page.getByRole('button',{name:/computer.*Completed/i}).waitFor();
   assert.equal(JSON.parse(await cli('computer','evidence',p.id)).result.process.code,0);
   assert.ok((await request('/approve',p)).status>=400);

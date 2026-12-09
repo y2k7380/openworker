@@ -182,7 +182,7 @@ export async function distribute(root,config,taskId,file,approval,allowCloud=fal
     if(!match)throw Error('Changed dispatch rejected');
   }finally{binding.close();}
   await emit(root,'node.observed',{taskId,entityId:chosen.id,source:'scheduler',phase:'available'});
-  await emit(root,'approval.decision',{taskId,entityId:chosen.id,source:'broker',decision:'manual',phase:'transfer'});
+  if(firstDispatch)await emit(root,'approval.decision',{taskId,entityId:chosen.id,source:'broker',decision:'manual',phase:'transfer'});
   const result=firstDispatch
     ? await request(chosen.config,'/jobs',credentials,{taskId,capability,digest:approval,text})
     : await request(chosen.config,'/receipts/'+taskId,credentials);

@@ -19,6 +19,8 @@
 
 Windows의 고정 의존성 설치에서 Node 통합·회귀 **23건 통과**, 실패·건너뜀 **0건**이었다. GitHub Actions 정의는 actionlint 1.7.7로 검사했다.
 
+첫 GitHub 실행에서 기존 정책 작업은 통과했다. `ubuntu-latest`의 26.04 이미지에서 고정 Playwright가 브라우저 설치를 거부해, OS 브라우저 작업의 러너를 Ubuntu 24.04로 고정했다.
+
 저장소 루트에서 실행한다. Node 22.13 이상, npm, Git, OpenSSL, Python 3.10 이상이 필요하다. 작업 상태를 격리하려면 `OPENWORKER_OS_HOME`을 소유자 전용 폴더로 지정한다.
 
 ```sh

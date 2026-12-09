@@ -1,7 +1,7 @@
 import https from 'node:https';
 import { createHash } from 'node:crypto';
 import { availableParallelism, freemem } from 'node:os';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile, readdir, stat } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -36,6 +36,19 @@ export async function resources(config){
       gpus.push({name,totalMiB:Number(total),freeMiB:Number(free)});
     }
   }
+  if(config.amdDrmRoot){
+    if(!isAbsolute(config.amdDrmRoot))throw Error('Expected absolute DRM sysfs directory');
+    for(const card of (await readdir(config.amdDrmRoot)).filter(n=>/^card\d+$/.test(n))){
+      const device=join(config.amdDrmRoot,card,'device');
+      const attr=async name=>(await readFile(join(device,name),'utf8')).trim();
+      let vendor;
+      try{vendor=await attr('vendor');}catch(e){if(e.code==='ENOENT')continue;throw e;}
+      if(vendor!=='0x1002')continue;
+      const [total,used]=await Promise.all(['mem_info_vram_total','mem_info_vram_used'].map(attr));
+      if(!/^\d+$/.test(total)||!/^\d+$/.test(used)||!Number.isSafeInteger(Number(total))||Number(used)>Number(total))throw Error('Invalid AMD VRAM counters');
+      gpus.push({name:'AMD '+card,totalMiB:Math.floor(Number(total)/1048576),freeMiB:Math.floor((Number(total)-Number(used))/1048576)});
+    }
+  }
   return {logicalCPU:availableParallelism(),freeMemoryBytes:freemem(),gpus,gpu:gpus.map(g=>g.name).join(', ')||null};
 }
 export async function startNode(root,config) {
@@ -43,6 +56,7 @@ export async function startNode(root,config) {
   let modelUrl,busy=false;
   if(config.model){
     modelUrl=new URL('/api/generate',config.model.url);
+    if(config.model.usdPerMillion!==undefined && (!Array.isArray(config.model.usdPerMillion)||config.model.usdPerMillion.length!==2||!config.model.usdPerMillion.every(p=>Number.isFinite(p)&&p>=0)))throw Error('Expected nonnegative input/output token prices');
     if(modelUrl.protocol!=='http:'||!['127.0.0.1','[::1]'].includes(modelUrl.hostname)||modelUrl.username||modelUrl.password||!config.model.name||/:cloud$/i.test(config.model.name))throw Error('Expected a local model endpoint');
   }
   const capabilities=modelUrl?['text.stats','text.generate']:['text.stats'];
@@ -54,6 +68,12 @@ export async function startNode(root,config) {
     res.setHeader('content-type','application/json');
     try {
       pin(req.socket.getPeerCertificate(),config.controllerFingerprint);
+      if(req.method==='GET' && req.url.startsWith('/receipts/')){
+        const task=uuid(req.url.slice('/receipts/'.length));
+        const row=db.prepare('SELECT result FROM jobs WHERE task=?').get(task);
+        if(!row||JSON.parse(row.result).pending){res.writeHead(409);res.end('{}');return;}
+        res.end(row.result);return;
+      }
       if(req.url==='/resources' && req.method==='GET'){
         res.end(JSON.stringify({id:config.id,capabilities,...await resources(config),freeSlots:busy?0:1,enabled:true,seenAt:Date.now()}));return;
       }
@@ -88,7 +108,12 @@ export async function startNode(root,config) {
           const output=await answer.json();
           if(output.done!==true || typeof output.response!=='string'||!output.response.trim()||Buffer.byteLength(output.response)>32768)throw Error('Invalid model output');
           delete result.pending;
-          Object.assign(result,{output:output.response,outputHash:sha(output.response),model:config.model.name,tokens:Number.isSafeInteger(output.eval_count)&&Number.isSafeInteger(output.prompt_eval_count)?output.eval_count+output.prompt_eval_count:null});
+          const measured=[output.prompt_eval_count,output.eval_count].every(n=>Number.isSafeInteger(n)&&n>=0);
+          Object.assign(result,{output:output.response,outputHash:sha(output.response),model:config.model.name,tokens:measured?output.eval_count+output.prompt_eval_count:null});
+          if(measured && config.model.usdPerMillion){
+            const [input,completion]=config.model.usdPerMillion;
+            result.estimatedUsd=(output.prompt_eval_count*input+output.eval_count*completion)/1e6;
+          }
           db.prepare('UPDATE jobs SET result=? WHERE task=?').run(JSON.stringify(result),job.taskId);
         }finally{busy=false;}
       }
@@ -144,22 +169,33 @@ export async function distribute(root,config,taskId,file,approval,allowCloud=fal
   }));
   const minimum=config.minFreeGpuMiB??0;
   if(!Number.isSafeInteger(minimum)||minimum<0)throw Error('Invalid GPU memory requirement');
-  const eligible=snapshots.filter(n=>n && (!minimum||n.gpus?.some(g=>g.freeMiB>=minimum)) && (!previous||n.id===previous.node&&n.config.fingerprint===previous.fingerprint));
-  const chosen=selectNode(eligible,capability);
+  const eligible=snapshots.filter(n=>n && (!minimum||n.gpus?.some(g=>g.freeMiB>=minimum)));
+  const chosen=previous?snapshots.find(n=>n?.id===previous.node&&(n.config.fingerprint===previous.fingerprint||n.config.previousFingerprint===previous.fingerprint)):selectNode(eligible,capability);
   if(!chosen)throw Error('No authenticated eligible node');
+  const oldPin=previous?.fingerprint??chosen.config.fingerprint;
+  let firstDispatch=false;
   const binding=new DatabaseSync(join(dir,'dispatch.sqlite'));
   try{
     binding.exec('PRAGMA busy_timeout=5000');
-    binding.prepare('INSERT OR IGNORE INTO bindings VALUES(?,?,?,?,?)').run(taskId,chosen.id,chosen.config.fingerprint,capability,approval);
-    const match=binding.prepare('SELECT 1 AS ok FROM bindings WHERE task=? AND node=? AND fingerprint=? AND capability=? AND digest=?').get(taskId,chosen.id,chosen.config.fingerprint,capability,approval);
+    firstDispatch=binding.prepare('INSERT OR IGNORE INTO bindings VALUES(?,?,?,?,?)').run(taskId,chosen.id,chosen.config.fingerprint,capability,approval).changes===1;
+    const match=binding.prepare('SELECT 1 AS ok FROM bindings WHERE task=? AND node=? AND fingerprint=? AND capability=? AND digest=?').get(taskId,chosen.id,oldPin,capability,approval);
     if(!match)throw Error('Changed dispatch rejected');
   }finally{binding.close();}
   await emit(root,'node.observed',{taskId,entityId:chosen.id,source:'scheduler',phase:'available'});
   await emit(root,'approval.decision',{taskId,entityId:chosen.id,source:'broker',decision:'manual',phase:'transfer'});
-  const result=await request(chosen.config,'/jobs',credentials,{taskId,capability,digest:approval,text});
+  const result=firstDispatch
+    ? await request(chosen.config,'/jobs',credentials,{taskId,capability,digest:approval,text})
+    : await request(chosen.config,'/receipts/'+taskId,credentials);
   if(result.node!==chosen.id||result.taskId!==taskId||result.capability!==capability||result.digest!==approval||result.bytes!==bytes.length||result.pending)throw Error('Invalid node receipt');
   if(capability==='text.stats' && (!Number.isSafeInteger(result.words)||result.words<0))throw Error('Invalid word count');
   if(capability==='text.generate' && (typeof result.output!=='string'||sha(result.output)!==result.outputHash))throw Error('Invalid model result');
+  if(oldPin!==chosen.config.fingerprint){
+    const db=new DatabaseSync(join(dir,'dispatch.sqlite'));
+    try{
+      db.exec('PRAGMA busy_timeout=5000');
+      db.prepare('UPDATE bindings SET fingerprint=? WHERE task=? AND node=? AND fingerprint=? AND digest=? AND capability=?').run(chosen.config.fingerprint,taskId,chosen.id,oldPin,approval,capability);
+    }finally{db.close();}
+  }
   const receipts=await privateDir(root,'node-receipts');
   await saveJSON(join(receipts,taskId+'.json'),{id:taskId,taskId,result,logicalCPU:chosen.logicalCPU,gpu:chosen.gpu,zone:chosen.config.zone});
   await emitOnce(root,'task.checkpoint',{taskId,entityId:chosen.id,source:'scheduler',phase:'remote_verified'},approval);

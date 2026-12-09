@@ -44,3 +44,13 @@ Portable Linux qualification is pinned to the official Blender 4.5.16 archive an
 Windows fixture with denoising disabled: 2862 bytes; SHA-256 f36801a48441c4eacb6457ade6916f4f59106b57d52e49996bc47908981c55be.
 Hosted execution 292874dc: OS Windows, OS Ubuntu 24.04 with Blender, upstream-policy all passed (run 48196567156).
 Local model Wiki prose: three sentences from a synthetic session; failure cited line 2, interruption cited line 3. Each selected source hash verified.
+
+Continuation from 124b6175, Windows 2026-12-09:
+npm --prefix os test: 26 passed, 0 failed, 0 skipped
+node os/scheduler.mjs selftest: 7 policy checks passed
+node --test os/qualification/network.mjs: 1 passed; two separate Linux Docker nodes with TLS, cloud consent, stop/restart and cached receipt
+node --test os/qualification/resolve.test.mjs: 1 passed; FFmpeg-produced 64x48 media verified, subsequent modification rejected
+Mobile browser: 390x844 Edge with client certificate; view-only, task-scoped approval, single execution and device revocation
+Cluster: replaced server certificate accepted only after explicit pin transition; deleted node receipt did not cause a second model invocation
+Storage: new Windows owner-only DACL verified; reinitialization rejected
+Resolve Studio: -nogui launch attempted, installed scripting module returned no active session; native export unverified.

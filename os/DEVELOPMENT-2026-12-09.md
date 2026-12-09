@@ -101,8 +101,32 @@ node os/scheduler.mjs distribute <inventory.json> <task-id> <text-file> --approv
 
 ## 미완료 항목과 다음 인수 조건
 
-1. 실제 다중 장비 LAN/WAN, 클라우드 공급자의 청구·장애, 키 교체, 여러 GPU 제조사의 실행 배치 시험이 남았다. 현재 분산 증거는 한 장비의 별도 프로세스, 실제 TLS 소켓·인증서, 영속 SQLite 영수증이다.
-2. Resolve Studio 렌더는 지정된 신뢰 프로젝트·타임라인·프리셋에서 실제 산출물 해시를 확인해야 한다. 로컬 Resolve 스크립팅 라이브러리는 확인했으나 활성 세션 연결 결과가 false여서 렌더는 미검증이다.
-3. 기본 상태 저장소는 로컬 단일 소유자를 신뢰한다. Windows에서는 소유자 전용 ACL이 필요하다. 별도 사용자 격리, 암호화, 호스트가 적대적인 경우의 파일 교체 방어, 네트워크 파일시스템·전원 차단 내구성은 별도 검증 대상이다. 참조 검사는 지정한 범위의 텍스트와 파일명에 한정되며, 다른 앱의 열린 핸들과 외부 프로젝트 참조는 생산자가 확인해야 한다.
-4. 코딩 에이전트 로그는 지정한 JSONL 형식을 지원한다. 자유문 전체의 의미 복원, 임의 버전의 로그, 가격이 없는 공급자의 청구액은 보장하지 않는다. 모델 문장의 출처 번호와 해시를 검사하지만 문장이 근거를 올바르게 해석했는지는 사람이 판단해야 한다.
-5. 모바일 크기의 화면을 위한 반응형 레이아웃을 제공한다. 장치 간 원격 승인에는 별도의 사용자 인증·기기 폐기·권한 범위 설계가 필요하다. Office는 루프백에서만 서비스한다.
+### 작업 제어와 원격 기기
+
+사용자가 지휘 PC 한 대를 지정한다. 지휘 PC가 작업·승인을 보관하고 등록된 주소의 노드에 상호 인증 HTTPS로 직접 요청한다. 별도 중앙 중계 서버, 자동 피어 탐색, NAT 통과, 지휘 노드 자동 선출은 사용하지 않는다. 네트워크 설정은 서로 통신할 수 있는 LAN 또는 VPN을 전제로 한다.
+
+Pixel Office의 기본 접속은 루프백이다. 원격 기기를 허용하려면 지휘 PC에서 전용 CA·서버 키·인증서를 준비하고 `node os/office.mjs serve-tls <config.json>`으로 별도 HTTPS 리스너를 시작한다. 구성에는 `cert`, `key`, `ca`, `host`, `port`, `origin`이 필요하다. `origin`은 기기의 브라우저가 사용할 인증서 이름과 포트를 포함한 HTTPS 주소다. 모바일 기기에는 전용 클라이언트 인증서와 키가 필요하다.
+
+```sh
+node os/office.mjs grant-device <client-cert-sha256-fingerprint> <task-id> view
+node os/office.mjs grant-device <client-cert-sha256-fingerprint> <task-id> approve
+node os/office.mjs revoke-device <client-cert-sha256-fingerprint>
+```
+
+각 기기는 한 작업에만 접근할 수 있다. 소유자가 권한을 바꾸면 기존 이벤트 스트림이 닫힌다. 이후 승인도 기기 인증서, 현재 권한, 작업 ID, 요청 출처, 제안 해시와 일회성 실행 선점을 거친다. 모바일 화면 크기의 실제 브라우저에서 조회 전용 기기의 승인 버튼이 숨겨지고, 승인 권한을 받은 기기가 허용된 작업을 1회 실행하는 것을 확인했다.
+
+### 추가 구현과 재현 결과
+
+| 기능 | 구현·시험 | 확인한 결과 |
+|---|---|---|
+| 분산 작업과 인증서 교체 | `nodes.mjs`, `nodes.test.mjs`, `qualification/network.mjs` | Windows 컨트롤러와 Linux 컨테이너 두 대에서 로컬 배정, 클라우드 동의 거부·허용, 중지·재시작을 재현했다. 기존 바인딩이 있는 작업은 영수증만 조회한다. 노드의 기록이 소실돼도 모델을 다시 호출하지 않는다. 인벤토리의 새 `fingerprint`와 명시적 `previousFingerprint`가 일치하고 완료 영수증이 검증되어야 기존 바인딩이 갱신된다. |
+| 자원·비용 | `nodes.mjs`, `office.js` | NVIDIA에 더해 `amdDrmRoot`로 Linux amdgpu의 실제 sysfs 형식을 읽는다. 총량·사용량 변환 및 모순된 카운터 거부를 픽스처로 검사했다. 노드 모델의 선택적 `usdPerMillion: [input, output]` 가격과 보고된 토큰으로 추산한 비용을 Office에 합산한다. [Linux 커널 VRAM 카운터](https://docs.kernel.org/gpu/amdgpu/driver-misc.html) |
+| 개인 저장소 | `storage.mjs`, `windows/initialize-storage.ps1`, `storage.test.mjs` | `storage.mjs init <new-directory>`는 Windows에서 상속을 끊은 소유자 전용 ACL을 확인하고 POSIX에서는 0700을 확인한다. 기존 경로에는 적용하지 않는다. 새 경로를 `OPENWORKER_OS_HOME`으로 선택한다. Windows의 선택적 `--efs`는 암호화 속성을 확인한다. 공통 JSON 저장은 파일 내용을 flush하고 POSIX에서 부모 디렉터리도 동기화한다. |
+| 수집 범위 가시화 | `knowledge.mjs`, `workspace.test.mjs` | 인식·제외한 입력 행 수를 반환한다. 인식 가능한 이벤트가 하나도 없는 입력은 새 Wiki 버전에 반영하지 않는다. |
+| Resolve 렌더 증거 | `test_resolve_adapter.py`, `qualification/resolve.mjs`, `qualification/resolve.test.mjs` | 프로젝트 조건, 프리셋 거부, 단일 큐 삽입과 시작 실패를 API 대역으로 확인했다. FFmpeg가 만든 실제 시험 영상의 크기·SHA-256·스트림을 확인하고 변경된 파일은 거부했다. 실제 완료된 Resolve 제안은 `OWOS_FFPROBE`를 지정하고 `node os/qualification/resolve.mjs <proposal-id>`로 재실행 없이 검사한다. |
+
+### 남은 현장 검증
+
+1. 독립된 물리 장비 간 LAN/WAN, 실클라우드 공급자의 청구·장애, AMD 실물 GPU에서의 배치, 실제 모바일 기기 등록은 해당 환경에서 확인해야 한다. 컨테이너와 브라우저 에뮬레이션의 시험 범위를 구분한다.
+2. 설치된 Resolve를 `-nogui`로 시작하고 스크립팅 API에 연결을 시도했으나 활성 세션을 얻지 못했다. 신뢰 프로젝트·타임라인·프리셋을 사용한 Resolve Studio 자체의 출력은 미검증이다.
+3. Windows EFS 실매체, 전원 차단 및 네트워크 파일시스템의 내구성은 미검증이다. 상태 저장소의 부모 디렉터리는 소유자가 관리해야 한다. 열린 외부 앱 핸들, 범위 밖 프로젝트 참조, 임의 로그 버전의 모든 의미, 모델 문장의 사실성은 자동 검사의 범위를 넘는다.

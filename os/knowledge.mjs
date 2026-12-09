@@ -89,12 +89,16 @@ export async function ingest(root,{taskId,repo,provider,file,session}) {
   const files=new Set(git(repo,'ls-tree','-rz','--name-only',revision).split('\0').filter(safePath));
   const data=await readFile(file), facts=[];
   const lines=data.toString('utf8').split(/\r?\n/);
+  let inputRows=0,recognizedRows=0;
   for(const [index,line] of lines.entries()) {
     if(!line.trim()) continue;
     let row;
     try {row=JSON.parse(line);} catch {throw Error('Invalid JSONL at line '+(index+1));}
     if(!row||typeof row!=='object') throw Error('Invalid row at line '+(index+1));
-    for(const fact of projectFact(row,provider,files,repo)) {
+    inputRows++;
+    const projected=projectFact(row,provider,files,repo);
+    if(projected.length)recognizedRows++;
+    for(const fact of projected) {
       if(fact.commit) {
         const verified=checkCommit(repo,fact.commit);
         if(verified) fact.commit=verified; else delete fact.commit;
@@ -102,6 +106,8 @@ export async function ingest(root,{taskId,repo,provider,file,session}) {
       facts.push({...fact,source:{session,line:index+1,sha256:hash(line)}});
     }
   }
+  if(!recognizedRows)throw Error('No supported session events in '+inputRows+' input rows');
+  const coverage={inputRows,recognizedRows,omittedRows:inputRows-recognizedRows};
   const treeSources=[...new Set(facts.flatMap(f=>f.files??[]))].map(path=>({path,commit:revision}));
   const documents=treeSources.filter(s=>s.path.endsWith('.md')).flatMap(s=>{
     const blob=git(repo,'show',revision+':'+s.path);
@@ -111,7 +117,7 @@ export async function ingest(root,{taskId,repo,provider,file,session}) {
       return topic?[{topic:topic[0],source:{...s,line:i+1,sha256:hash(line)}}]:[];
     });
   });
-  const page={taskId,project,provider,session,revision,facts,treeSources,documents,inferences:[]};
+  const page={taskId,project,provider,session,revision,coverage,facts,treeSources,documents,inferences:[]};
   const digest=hash(revision+':'+hash(data));
   const db=await openStore(root);
   try {
@@ -119,7 +125,7 @@ export async function ingest(root,{taskId,repo,provider,file,session}) {
     const {version}=db.prepare('SELECT version FROM versions WHERE task=? AND project=? AND provider=? AND session=? AND digest=?').get(taskId,project,provider,session,digest);
     await emitOnce(root,'session.ingested',{taskId,entityId:session,source:provider},version);
     await emitOnce(root,'wiki.updated',{taskId,entityId:session,source:'wiki'},version);
-    return {version,project,session,facts:facts.length};
+    return {version,project,session,facts:facts.length,coverage};
   } finally {db.close();}
 }
 export async function wiki(root,query='',history=false) {

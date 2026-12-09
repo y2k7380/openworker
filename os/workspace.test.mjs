@@ -90,4 +90,6 @@ test('two agent exports produce cited versions, detect conflicts and withhold ra
   assert.ok(!(await readEvents(root)).some(e=>JSON.stringify(e).includes(secret)));
   await writeFile(codex,'{}\n');
   assert.equal(await verifySource(codex,page.facts[0].source),false);
+  await assert.rejects(ingest(root,a),/No supported session events in 1 input rows/);
+  assert.equal((await wiki(root,'',true)).length,4);
 });

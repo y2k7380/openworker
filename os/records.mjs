@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { homedir, hostname } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 export const osHome = () => resolve(process.env.OPENWORKER_OS_HOME || join(homedir(), '.openworker-os'));
 export function uuid(value) {
@@ -23,8 +23,12 @@ export async function releaseAbandoned(file) {
 }
 export async function saveJSON(file, value) {
   const temporary = file + '.' + randomUUID() + '.tmp';
-  await writeFile(temporary, JSON.stringify(value) + '\n', {flag:'wx', mode:0o600});
+  await writeFile(temporary, JSON.stringify(value) + '\n', {flag:'wx', mode:0o600, flush:true});
   await rename(temporary, file);
+  if(process.platform!=='win32'){
+    const directory=await open(dirname(file),'r');
+    try{await directory.sync();}finally{await directory.close();}
+  }
 }
 export async function privateDir(...parts) {
   const dir = join(...parts);

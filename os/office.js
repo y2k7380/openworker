@@ -21,7 +21,7 @@ async function details(id){
   if(data.remote)add('Remote result',data.remote.output??JSON.stringify(data.remote,null,2));
   for(const tool of data.tools){
     add(tool.kind,[tool.state??'Awaiting approval',tool.approval?.reason??''].join('\n'));
-    if(!tool.claimed){
+    if(!tool.claimed && tool.canApprove!==false){
       add('Review exact action',JSON.stringify(tool.proposal,null,2));
       const approve=element('button','Approve and run '+tool.kind);approve.type='button';
       approve.onclick=async()=>{
@@ -77,8 +77,8 @@ async function refresh(){
   const usage=tasks.filter(t=>t.usage), metrics=el('metrics');
   const remoteUsage=nodes.filter(n=>Number.isSafeInteger(n.result.tokens));
   const tokens=usage.reduce((n,t)=>n+t.usage.inputTokens+t.usage.outputTokens,0)+remoteUsage.reduce((n,r)=>n+r.result.tokens,0);
-  const priced=usage.filter(t=>Number.isFinite(t.usage.estimatedUsd));
-  const cost=priced.length?'Estimated model cost $'+priced.reduce((n,t)=>n+t.usage.estimatedUsd,0).toFixed(6)+' ('+priced.length+' priced tasks)':'Model cost unavailable';
+  const priced=[...usage.map(t=>t.usage.estimatedUsd),...nodes.map(n=>n.result.estimatedUsd)].filter(Number.isFinite);
+  const cost=priced.length?'Estimated model cost $'+priced.reduce((n,v)=>n+v,0).toFixed(6)+' ('+priced.length+' priced executions)':'Model cost unavailable';
   const inventory=new Map(nodes.map(n=>[n.result.node,n]));
   const summary=[
     groups.size+' tasks',inventory.size+' nodes',

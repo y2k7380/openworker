@@ -41,3 +41,11 @@ jobs:
         working-directory: os
       - run: node --test "os/*.test.mjs"
       - run: node os/scheduler.mjs selftest
+      - name: Verify native Blender frame and changed-input rejection
+        if: runner.os == 'Linux'
+        env:
+          OWOS_BLENDER: /usr/bin/blender
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends blender
+          node --test os/qualification/blender.mjs

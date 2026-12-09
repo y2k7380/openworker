@@ -36,3 +36,7 @@ codex.version: codex-cli 0.174.0
 claude.version: 2.1.241 (Claude Code)
 Ollama 0.35.1, qwen2.5-coder:7b, synthetic local export: unfinished @ line 3; source SHA-256 verified
 NVIDIA GPU inventory: RTX 4060 Laptop GPU, 8188 MiB total; 16 logical CPUs
+Native Blender 4.5.16 LTS: one frame, PNG 64x48, 4035 bytes; a subsequent changed-input proposal was rejected.
+PNG SHA-256: 5d516356b8d90a59add8d1c99005db642fd83e30f4bb983d3c86bd69bddb7ac9
+Resolve scripting library installed; active scripting session: false.
+Hosted execution d50250e3: OS Windows, OS Ubuntu 24.04, upstream-policy all passed (run 48195735126).

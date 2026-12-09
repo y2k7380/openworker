@@ -1,5 +1,9 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readRecords, writeRecord } from './kernel.mjs';
+import { emit } from './events.mjs';
+import { join } from 'node:path';
+import { writeFile } from 'node:fs/promises';
+import { privateDir } from './records.mjs';
 
 // Catalog entries are trusted host configuration, never supplied by a model.
 // Exact argument grants apply only to audited read/local-output capabilities.
@@ -16,7 +20,7 @@ export function requestKey(request){
   const {adapter,agent,workspace,tool,fingerprint,args}=request;
   if(![adapter,agent,workspace,tool,fingerprint].every(v=>typeof v==='string'&&v.length>0&&v.length<=4096))throw Error('Incomplete trusted request identity');
   if(!args||typeof args!=='object'||Array.isArray(args))throw Error('Expected argument object');
-  const encoded=canonical({adapter,agent,workspace,tool,fingerprint,args});
+  const encoded=canonical({adapter,agent,workspace,tool,fingerprint,args,...(request.taskId!==undefined?{taskId:request.taskId}:{})});
   if(encoded.length>65536)throw Error('Arguments too large');
   return createHash('sha256').update(encoded).digest('hex');
 }
@@ -33,27 +37,42 @@ export async function decideAndAudit(root,request,catalog){
   const grants=await readRecords(root,'os-tool-grants');
   const revoked=(await readRecords(root,'os-tool-revocations')).map(r=>r.grantId);
   const decision=evaluate(request,catalog,grants,revoked);
-  await writeRecord(root,'os-tool-audit',{adapter:request.adapter,agent:request.agent,tool:request.tool,decision});
+  const auditId=await writeRecord(root,'os-tool-audit',{taskId:request.taskId,adapter:request.adapter,agent:request.agent,tool:request.tool,decision});
+  await emit(root,'approval.decision',{taskId:request.taskId??auditId,entityId:auditId,source:'broker',decision:decision.decision});
   return decision;
 }
 // Public SDK approval interruption flow. Hard policy remains in the SDK.
 // The host must supply an immutable identity, catalog and workspace; no model writes.
 // Unknown approval requests are left pending; do not resend the original message.
 export async function runWithOSApprovals({session,input,root,identity,catalog,onEvent=async()=>{}}){
+  const taskId=identity.taskId??randomUUID();
   let stream=(await session.send(input)).events();
   while(true){
-    for await(const event of stream)await onEvent(event);
+    for await(const event of stream){
+      if(event.approvalDecision?.verdict==='deny')await emit(root,'approval.decision',{taskId,source:'broker',decision:'deny'});
+      await onEvent(event);
+    }
     const result=await stream.result();
     if(result.status!=='interrupted')return {result};
     if(!result.interruptions?.length)return {result,checkpoint:stream.checkpoint()};
+    const approved=[];
     for(const pending of result.interruptions){
       if(pending.kind!=='approval')return {result,checkpoint:stream.checkpoint()};
       const tool=pending.qualified_name||pending.tool;
       const descriptor=catalog.find(x=>x.adapter===identity.adapter&&x.tool===tool);
-      if(!descriptor)return {result,checkpoint:stream.checkpoint()};
-      const request={...identity,tool,fingerprint:descriptor.fingerprint,args:pending.arguments};
+      if(!descriptor){
+        await emit(root,'tool.awaiting_approval',{taskId,source:'broker'});
+        return {result,checkpoint:stream.checkpoint()};
+      }
+      const request={...identity,taskId,tool,fingerprint:descriptor.fingerprint,args:pending.arguments};
       const decision=await decideAndAudit(root,request,catalog);
       if(decision.decision!=='auto')return {result,checkpoint:stream.checkpoint(),decision};
+      approved.push(pending);
+    }
+    for(const pending of approved){
+      if(!pending.id || !pending.session_id)throw Error('Missing interruption identity');
+      const key=createHash('sha256').update(JSON.stringify([pending.session_id,pending.id])).digest('hex');
+      await writeFile(join(await privateDir(root,'approval-claims'),key),taskId,{flag:'wx',mode:0o600});
       await session.respond(pending,{decision:'once'});
     }
     stream=await session.resumeStreamed(stream.checkpoint());

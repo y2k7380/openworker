@@ -6,6 +6,8 @@ import { homedir, hostname, platform, arch, totalmem, freemem, availableParallel
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
+import { emit } from './events.mjs';
+import { claim, releaseAbandoned } from './records.mjs';
 
 function chooseTask(records, { cloud, cloudApproved, blocked = [], now = Date.now() }) {
   const denied = new Set(blocked);
@@ -59,6 +61,7 @@ async function submit() {
   const dest=join(tasksDir,task.id+'.json'), temp=dest+'.tmp';
   await writeFile(temp,JSON.stringify(task,null,2)+'\n',{flag:'wx',mode:0o600});
   await rename(temp,dest);
+  await emit(root,'task.queued',{taskId:task.id,source:'scheduler'});
   await audit('submitted',{id:task.id,priority,cloudOk});
   out({id:task.id,status:task.status});
 }
@@ -67,19 +70,21 @@ async function dispatch() {
   const endpoint=classifyEndpoint(process.env.OPENWORKER_MODEL_URL);
   const cloud=endpoint==='external', cloudApproved=args.includes('--allow-cloud');
   const lock=join(root,'scheduler.lock');
-  await writeFile(lock,JSON.stringify({pid:process.pid,at:new Date().toISOString()}),{flag:'wx',mode:0o600});
+  await claim(lock);
   try {
     const {records,blocked}=await snapshot();
     const task=chooseTask(records,{cloud,cloudApproved,blocked});
     if(!task){out({status:'idle',endpoint,reason:'No eligible queued task'});return;}
     if(!process.env.OPENWORKER_MODEL||!process.env.OPENAI_API_KEY) throw new Error('Set OPENWORKER_MODEL and OPENAI_API_KEY before dispatch');
     await audit('dispatch_started',{id:task.id,endpoint});
+    await emit(root,'task.checkpoint',{taskId:task.id,source:'scheduler',phase:'dispatch_started'});
     const exit=await new Promise((ok,fail)=>{
       const child=spawn(process.execPath,[fileURLToPath(new URL('./worker.mjs',import.meta.url)),'run',task.id,...(cloudApproved?['--allow-cloud']:[])],{stdio:'inherit',shell:false,env:{...process.env,OPENWORKER_OS_HOME:root}});
       child.once('error',fail);
       child.once('close',(code,signal)=>ok({code,signal}));
     });
     await audit('dispatch_exit',{id:task.id,...exit});
+    await emit(root,'task.checkpoint',{taskId:task.id,source:'scheduler',phase:exit.code===0?'dispatch_finished':'dispatch_failed'});
     if(exit.code!==0) process.exitCode=1;
   } finally {await unlink(lock);}
 }
@@ -103,10 +108,17 @@ try {
     switch(command){
       case 'submit': await submit(); break;
       case 'dispatch': await dispatch(); break;
+      case 'recover-scheduler': await releaseAbandoned(join(root,'scheduler.lock'));out({status:'released'});break;
+      case 'distribute': {
+        const [inventory,id,file,flag,hash,cloudFlag]=args;
+        if(flag!=='--approve-transfer'||(cloudFlag && cloudFlag!=='--allow-cloud')||args.length>6)throw Error('Expected inventory, task, file and exact transfer approval');
+        const {distribute}=await import('./nodes.mjs');
+        out(await distribute(root,JSON.parse(await readFile(inventory,'utf8')),id,file,hash,cloudFlag==='--allow-cloud'));break;
+      }
       case 'queue': {const s=await snapshot();out(s.records.map(({goal,output,error,...t})=>({...t,claim:s.blocked.includes(t.id)})));break;}
       case 'recovery': {const s=await snapshot(); const files=await readdir(root);out({schedulerClaim:files.includes('scheduler.lock'),taskClaims:s.blocked,running:s.records.filter(t=>t.status==='running').map(t=>t.id),needsReview:s.records.filter(t=>t.status==='needs_review').map(t=>t.id),policy:'Inspect claims and reconcile outcomes manually; never auto-replay.'});break;}
       case 'resources': out({host:hostname(),platform:platform(),arch:arch(),logicalCPU:availableParallelism(),memoryBytes:totalmem(),availableMemoryBytes:freemem(),capabilities:['text'],remoteDispatch:false});break;
-      case 'help': console.log('submit [--priority 0-10] [--cloud-ok] -- <goal> | queue | dispatch [--allow-cloud] | recovery | resources | selftest');break;
+      case 'help': console.log('submit [--priority 0-10] [--cloud-ok] -- <goal> | queue | dispatch [--allow-cloud] | distribute <inventory> <task> <text-file> --approve-transfer <sha256> [--allow-cloud] | recovery | resources | selftest');break;
       default:throw new Error('Unknown command '+command);
     }
   }

@@ -12,6 +12,8 @@ export function validateAction(a){
   if(!a||typeof a!=='object')fail('Expected action');
   if(a.kind==='terminal.probe'){
     if(!exact(a,['kind','program'])||!['node','python','blender','ffmpeg','ffprobe'].includes(a.program))fail('Unsupported probe');
+  }else if(['codex.version','claude.version','mcp.inspect'].includes(a.kind)){
+    if(!exact(a,['kind']))fail('Unexpected adapter arguments');
   }else if(a.kind==='browser.capture'){
     if(!exact(a,['kind','url','steps'])||!text(a.url,2000))fail('Invalid browser action');
     const u=new URL(a.url);
@@ -42,7 +44,7 @@ export async function scopedInput(workspace,input){
   return target;
 }
 function executable(name){
-  const env={node:null,python:'OWOS_PYTHON',blender:'OWOS_BLENDER',ffmpeg:'OWOS_FFMPEG',ffprobe:'OWOS_FFPROBE'}[name];
+  const env={node:null,python:'OWOS_PYTHON',blender:'OWOS_BLENDER',ffmpeg:'OWOS_FFMPEG',ffprobe:'OWOS_FFPROBE',codex:'OWOS_CODEX',claude:'OWOS_CLAUDE'}[name];
   if(name==='node')return process.execPath;
   const value=process.env[env];
   if(!value||!isAbsolute(value))fail('Set '+env+' to a trusted absolute executable path');
@@ -76,11 +78,20 @@ async function artifact(file){
 export async function executeAction(action,{workspace,output,inputHash}){
   validateAction(action);
   switch(action.kind){
+    case 'codex.version':
+    case 'claude.version':
+      return {process:await runProcess(executable(action.kind.split('.')[0]),['--version'],output),artifacts:[]};
+    case 'mcp.inspect':{
+      const url=new URL(process.env.OWOS_MCP_URL);
+      if(url.protocol!=='http:'||!['127.0.0.1','[::1]'].includes(url.hostname)||url.username||url.password||url.search||url.hash)fail('Expected owner-configured loopback MCP endpoint');
+      const proc=await runProcess(executable('python'),[fileURLToPath(new URL('./mcp_inspect.py',import.meta.url)),url.href],output);
+      return {report:JSON.parse(proc.stdout),artifacts:[]};
+    }
     case 'terminal.probe':
       return {process:await runProcess(executable(action.program),[action.program==='ffmpeg'||action.program==='ffprobe'?'-version':'--version'],output),artifacts:[]};
     case 'browser.capture':{
-      const {chromium}=await import('playwright');
-      const browser=await chromium.launch({headless:true,chromiumSandbox:true,env:childEnv()});
+      const {chromium}=await import('playwright-core');
+      const browser=await chromium.launch({headless:true,chromiumSandbox:true,executablePath:process.env.OWOS_CHROMIUM,env:childEnv()});
       try{
         const origin=new URL(action.url).origin;
         const context=await browser.newContext({serviceWorkers:'block',acceptDownloads:false,viewport:{width:1280,height:900}});

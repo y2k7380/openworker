@@ -1,0 +1,38 @@
+Windows local qualification, 2026-12-09
+Node v22.16.0 / Python 3.12.10 / installed Microsoft Edge / native Harness 0.1.0-beta.6
+
+ok 1 - exact grant, expiry, revocation, changed argument and identity
+ok 2 - hard floor or unsafe risk never auto approved
+ok 3 - canonical argument ordering
+ok 4 - computer actions require grant and sensitive actions stay manual
+ok 5 - only fixed executable probes allowed
+ok 6 - browser action bound and HTTPS restriction
+ok 7 - render requests require exact supported shape
+ok 8 - workspace paths and hashes
+ok 9 - real subprocess: fixed node version probe
+ok 10 - plan validation bounds and verdict validation
+ok 11 - one revision then completion
+ok 12 - persistent rejection halts
+ok 13 - final verifier can reject synthesis
+ok 14 - memory is private by default
+ok 15 - routing ignores stale, disabled and incapable devices
+ok 16 - mutual TLS worker, exact content consent, cloud gate and durable idempotency
+ok 17 - browser download completion, live Pixel Office detail, UI closure, undo and reconnect
+ok 18 - computer proposal, broker decision, real process, evidence and concurrent claim
+ok 19 - SDK interruption checks the full batch and durably consumes the exact request once
+ok 20 - scheduler starts published native Harness, worker recovers reviewed text without replay
+ok 21 - recover the claim of a terminated local process without stealing a live claim
+ok 22 - download references, incomplete files, duplicate contents, undo collision and crash journal
+ok 23 - two agent exports produce cited versions, detect conflicts and withhold raw secrets
+# tests 23
+# pass 23
+# fail 0
+# skipped 0
+113 passed in 3.86s
+
+scheduler selftest: 7 policy checks passed
+GitHub Actions workflow: actionlint v1.7.7 exited 0
+codex.version: codex-cli 0.174.0
+claude.version: 2.1.241 (Claude Code)
+Ollama 0.35.1, qwen2.5-coder:7b, synthetic local export: unfinished @ line 3; source SHA-256 verified
+NVIDIA GPU inventory: RTX 4060 Laptop GPU, 8188 MiB total; 16 logical CPUs

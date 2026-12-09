@@ -1,13 +1,15 @@
-# OpenWorker OS — v0.1 prototype
+# OpenWorker OS
+
+[2026-12-09 implementation matrix, reproducible scenarios and qualification limits](DEVELOPMENT-2026-12-09.md)
 
 Goal: an AI-native operating environment where users submit goals rather than manually orchestrate applications. The existing OpenWorker desktop app and Rust Harness remain intact. This is an application-level OS layer, not a bootable operating system.
 
 ## Run the bootstrap
 
-Use Node.js 22+ on a platform supported by the published Harness SDK. From this directory:
+Use Node.js 22.13+ on a platform supported by the published Harness SDK. From this directory:
 
 ```sh
-npm install @openworkerai/harness-sdk
+npm ci
 node worker.mjs submit "Draft an actionable plan for organizing my project"
 node worker.mjs list
 node worker.mjs status <task-id>
@@ -19,9 +21,9 @@ Set OPENAI_API_KEY and OPENWORKER_MODEL in your private shell environment (not i
 node worker.mjs run <task-id>
 ```
 
-The prototype uses the Responses API provider documented in the upstream Harness README. An optional OPENWORKER_MODEL_URL selects a compatible endpoint. SDK installation and live integration must be tested on the target system before use. No external action tools are exposed yet. This prototype generates text results, not completed external work.
+The text worker uses the Responses provider. Set OPENWORKER_MODEL_URL to select a compatible endpoint. External model use requires both submission-time and run-time cloud consent. Computer actions use separate reviewed proposals.
 
-Task records live under ~/.openworker-os by default; OPENWORKER_OS_HOME can override this. Records are written via temporary files and rename. Each task has an exclusive claim file; interruption can leave an orphaned claim or running state. Never blindly retry uncertain outcomes. This prototype has no recovery UI, encryption, cross-user isolation or global concurrency controls. Keep its state private.
+Task records live under ~/.openworker-os by default. OPENWORKER_OS_HOME selects a separate private state directory. The local owner can resume verified text checkpoints using worker.mjs resume and inspect irreversible action claims in Pixel Office.
 
 ## Architecture and milestones
 
@@ -41,4 +43,4 @@ Task records live under ~/.openworker-os by default; OPENWORKER_OS_HOME can over
 
 ## Current scope
 
-Implemented: submit/list/status/run CLI and persistent task records, initial text-only Harness integration. Not implemented: desktop shell, real tool execution, unattended worker daemon, job scheduling, secure remote nodes, bootable image. Live SDK tests have not yet run.
+See the linked implementation matrix for measured coverage of the event bus, approval broker, applications, recovery and distributed execution. Boot images and fleet-wide provisioning remain roadmap items.

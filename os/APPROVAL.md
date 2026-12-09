@@ -5,13 +5,13 @@ The OS owns approval policy for integrated tool requests, rather than asking the
 ## Computer Use (connected)
 From os/:
 ```sh
-node computer.mjs grant terminal.probe /absolute/trusted/workspace 60
+node computer.mjs grant <proposal-id> <reviewed-digest> 60
 node computer.mjs grants
 node computer.mjs plan-auto <task-id> /absolute/trusted/workspace
 node computer.mjs auto <proposal-id>
 node computer.mjs revoke <grant-id>
 ```
-Grants are limited to 1–120 minutes and an exact workspace. Eligible kinds are terminal.probe, blender.frame (hashed input, trusted project only), and resolve.inspect. Browser actions and Resolve rendering remain manual. The user must explicitly enable the initial standing permission. Expiry/revocation affects subsequent evaluations, not in-flight execution.
+Each grant binds one proposal, its digest, task, workspace, action and input hash for 1–120 minutes. Existing kind/workspace-only grants require reapproval. Eligible kinds are terminal.probe, blender.frame and resolve.inspect. The permanent execution claim prevents reuse after success, failure or interruption. Revocation affects subsequent evaluations.
 
 ## Other agent runtimes
 approval-broker.mjs exports runWithOSApprovals for the OpenWorker Harness SDK approval interruption protocol. A host must supply a trusted adapter/agent/workspace identity and a fixed, audited catalog of eligible tools and fingerprints. It checks an exact grant before responding once; unknown/sensitive requests remain pending with a checkpoint for the host to present and persist. It does not treat questions as approvals and cannot override SDK hard floors.
@@ -22,7 +22,7 @@ Example trusted catalog:
 ```
 Example request:
 ```json
-{"adapter":"harness","agent":"creator-v1","workspace":"/trusted","tool":"app.lookup","fingerprint":"v1","args":{"name":"scene"}}
+{"taskId":"c426d922-2114-4bc0-b692-033c54115103","adapter":"harness","agent":"creator-v1","workspace":"/trusted","tool":"app.lookup","fingerprint":"v1","args":{"name":"scene"}}
 ```
 Owner-only CLI:
 ```sh
@@ -32,7 +32,7 @@ node permissions.mjs list
 node permissions.mjs revoke <grant-id>
 node permissions.mjs audit
 ```
-The key binds the adapter, agent, workspace, tool, descriptor fingerprint and canonical arguments. A changed request requires new approval. Only audited read/local-output classifications qualify for standing permission. Catalog and policy storage must remain outside all model-controlled tool workspaces, and hosts must enforce their own filesystem/network permissions. Do not expose owner commands to agents.
+The key binds the task ID, adapter, agent, workspace, tool, descriptor fingerprint and canonical arguments. A changed request requires new approval. The SDK bridge consumes each qualified interaction once. Catalog and policy storage belong outside model-controlled workspaces. Hosts enforce native filesystem and network permissions.
 
 ## Boundaries and testing
-No blind Yes/Allow clicking or UAC/TCC/sudo bypass. File deletion, external sends, payments, privileged changes and unknown tools require their native policy/human review. No Codex, Claude Code, OpenClaw or desktop dialog connector has been wired yet; each needs its supported approval interface. The Harness bridge exists as an integration function, not a globally installed handler. Local single-user prototype: grant checks and revocation are not transactional with execution; not production security isolation. Six pure Computer Use policy checks passed. The Node regression suite and live SDK integration still require testing.
+The public Harness approval bridge is installed in the worker and computer planner. Both use an empty tool catalog. The native Reviewer and sandbox retain their policy decisions. The local owner CLI and authenticated Office UI can approve reviewed computer proposals. The host still trusts its local owner, OS filesystem permissions and executable configuration. See the development matrix for executed checks and integration boundaries.

@@ -29,4 +29,4 @@ node scheduler.mjs dispatch
 Install and configure the Harness SDK as in README.md before dispatch. For a compatible external model, submit with --cloud-ok and dispatch with --allow-cloud; the direct worker entry likewise requires task consent and --allow-cloud. Use a trusted loopback endpoint for local inference. No application action tools are registered.
 
 ## Validation
-Five in-memory checks against the committed kernel source passed (revision, persistent rejection, final rejection, stale-node routing, invalid plan). A six-case Node test suite is provided but full Node filesystem tests and SDK integration have not been run in this environment: outbound GitHub checkout was unavailable. Cost/latency rise with the number of steps and review calls; no token budget enforcement yet. The next gates are live SDK tests, secure tool adapters, artifact verification, signed remote workers, and an authenticated desktop UI.
+The [qualification matrix](DEVELOPMENT-2026-12-09.md) covers real Harness execution, checkpoint replay boundaries, provider usage and cross-process tests. The CLI records usage supplied by the provider. Budget enforcement remains open.

@@ -4,7 +4,9 @@ An opt-in, local, one-action-at-a-time broker integrated with existing task IDs.
 
 ## Setup
 Node 22+, existing Harness setup (for AI proposals only), and optionally:
-- Browser: npm install playwright; npx playwright install chromium
+- Browser: npm ci, then npx playwright-core install chromium. OWOS_CHROMIUM can select an installed trusted Chromium executable.
+- Codex / Claude: OWOS_CODEX and OWOS_CLAUDE select trusted native executables for version probes.
+- MCP: OWOS_PYTHON selects the Python environment containing the MCP SDK. OWOS_MCP_URL selects a loopback Streamable HTTP server for tool discovery.
 - Blender: set OWOS_BLENDER to the absolute trusted Blender executable.
 - Terminal probe: node works out of the box; set OWOS_PYTHON, OWOS_FFMPEG or OWOS_FFPROBE for other probes.
 - Resolve: set OWOS_PYTHON and configure local Resolve Studio scripting, including trusted RESOLVE_SCRIPT_API, RESOLVE_SCRIPT_LIB and PYTHONPATH as required by the installed version. Open the desired project and timeline. Render requires an existing trusted render preset. Consult the installed Resolve scripting README for version compatibility.
@@ -25,6 +27,9 @@ For a cloud proposal, task submission must include --cloud-ok and plan must incl
 
 Example action JSON:
 - {"kind":"terminal.probe","program":"node"}
+- {"kind":"codex.version"}
+- {"kind":"claude.version"}
+- {"kind":"mcp.inspect"}
 - {"kind":"browser.capture","url":"https://example.com","steps":[]}
 - {"kind":"blender.frame","input":"scene.blend","frame":1}
 - {"kind":"resolve.inspect"}
@@ -40,6 +45,6 @@ Example action JSON:
 - No full-screen mouse/keyboard desktop control, browser CDP attachment, remote worker or automatic action chaining yet.
 
 ## Verification
-Nine schema decisions tested against committed adapter code. Five Node tests supplied: run node --test computer.test.mjs. Live Blender, Chromium, Resolve, SDK and filesystem integration not tested here; checkout failed because GitHub DNS was unavailable in the test container. Do not mark end-to-end complete until target-device tests pass.
+See [the qualification matrix](DEVELOPMENT-2026-12-09.md) for local executions, browser interactions and remaining target-device checks.
 
 References: https://playwright.dev/docs/api/class-browsercontext ; https://docs.blender.org/manual/en/latest/advanced/command_line/render.html ; installed Resolve scripting docs.

@@ -43,13 +43,26 @@ export async function memoryContext(root, goal, external){
 }
 
 // All supplied functions are application-owned; model text never becomes executable code.
-export async function executeGoal({goal,memory=[],call,checkpoint=async()=>{}}){
+export function reviewedPrefix(checkpoints){
+  const planned=checkpoints.find(e=>e.phase==='planned');
+  if(!planned)throw Error('No saved plan');
+  const plan=validatePlan({steps:planned.plan});
+  const saved=checkpoints.filter(e=>e.phase==='step_reviewed').at(-1)?.results??[];
+  if(!Array.isArray(saved)||saved.length>plan.length)throw Error('Invalid checkpoint');
+  const results=[];
+  for(const [i,r] of saved.entries()){
+    if(r.id!==plan[i].id||typeof r.output!=='string'||!r.output.trim()||r.output.length>16000||![1,2].includes(r.attempts))throw Error('Invalid step checkpoint');
+    if(!validateVerdict(r.verdict).pass)break;
+    results.push(r);
+  }
+  return {plan,results};
+}
+export async function executeGoal({goal,memory=[],call,checkpoint=async()=>{},resume}){
   if(typeof goal!=='string'||!goal.trim())throw Error('Empty goal');
   const context=JSON.stringify({goal,memory});
-  const plan=validatePlan(parseJSON(await call('planner',context)));
-  await checkpoint({phase:'planned',plan,memoryIds:memory.map(m=>m.id)});
-  const results=[];
-  for(const step of plan){
+  const {plan,results}=resume?reviewedPrefix(resume):{plan:validatePlan(parseJSON(await call('planner',context))),results:[]};
+  if(!resume)await checkpoint({phase:'planned',plan,memoryIds:memory.map(m=>m.id)});
+  for(const step of plan.slice(results.length)){
     const prior=results.map(r=>({id:r.id,output:r.output.slice(0,8000)}));
     const prompt=JSON.stringify({goal,step,memory,prior});
     let output=await call('executor',prompt);
